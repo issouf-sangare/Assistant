@@ -44,7 +44,7 @@ button,a.b{border-radius:999px;padding:13px 20px}
 .etape,#cr,#rec,#trans{display:block;width:100%;margin:14px 0 0}
 #rec{background:var(--corail);border-color:var(--corail);padding:18px;font-size:1.1rem}
 #rec::before{content:"● "}
-#dicter,#neuf,#trans,#precis,#reprendre,#exporter,#analyser,#ia,#onglet,#copiert,#txt,#versnotes{background:transparent;color:var(--accent)}
+#dicter,#neuf,#trans,#precis,#reprendre,#exporter,#analyser,#ia,#onglet,#copiert,#txt,#versnotes,#corriger{background:transparent;color:var(--accent)}
 #duree{color:var(--accent);letter-spacing:-.04em}
 audio{margin-top:8px}
 </style>
@@ -76,9 +76,10 @@ audio{margin-top:8px}
 <audio id="lecteur" controls hidden style="width:100%"></audio>
 <a class="b" id="dl" hidden>Télécharger l’audio</a>
 <label for="fichier">Ou choisir un audio du téléphone</label><input type="file" id="fichier" accept="audio/*">
+<label for="qualite">Qualité de la transcription</label><select id="qualite"><option value="small">Précise (plus lente)</option><option value="base">Rapide (plus d’erreurs)</option></select>
 <button id="brut">Transcrire l’audio</button>
 <label for="texte">Transcription</label><textarea id="texte" rows="8"></textarea>
-<button id="copiert">Copier le texte</button><button id="txt">Télécharger en .txt</button><button id="versnotes">Ajouter aux notes</button>
+<button id="copiert">Copier le texte</button><button id="txt">Télécharger en .txt</button><button id="versnotes">Ajouter aux notes</button><button id="corriger">Copier pour correction par Claude</button>
 <button id="precis">Corriger avec la transcription précise</button><button id="trans">Préparer le compte rendu</button>
 </section>
 <details hidden><summary>Chronomètre de l’ordre du jour</summary>
@@ -160,14 +161,26 @@ onmessage=e=>{file=file.then(async()=>{
    const f=await pipeline('automatic-speech-recognition','Xenova/whisper-'+nom,{dtype:'q8',progress_callback:x=>{if(x.status==='progress')postMessage({charge:Math.round(x.progress)})}});
    m={f,nom};
   }
-  const r=await m.f(son,{language:'french',task:'transcribe',chunk_length_s:30,stride_length_s:5});
+  const r=await m.f(son,{language:'french',task:'transcribe',chunk_length_s:30,stride_length_s:5,no_repeat_ngram_size:3});
   postMessage({id,texte:r.text.trim()});
  }catch(err){postMessage({id,erreur:true})}
 })}`;
 let ouvrier=null,numero=0,attente=new Map(),segment=null,direct=false,minuterie=null,echecs=0,transcrit=false;
+// Retire les silences du début et de la fin, puis remonte le volume
+function preparer(son){
+ let pic=0;for(const v of son)pic=Math.max(pic,Math.abs(v));
+ if(pic<0.01)return null;
+ const pas=8000,fort=i=>son.subarray(i,i+pas).some(v=>Math.abs(v)>pic*0.08);
+ let a=0,z=son.length;
+ while(a<z&&!fort(a))a+=pas;
+ while(z-pas>a&&!fort(z-pas))z-=pas;
+ const gain=Math.min(0.9/pic,20);
+ return son.slice(Math.max(0,a-pas),Math.min(son.length,z+pas)).map(v=>v*gain);
+}
 async function transcrire(blob,nom='base'){
  const ctx=new AudioContext({sampleRate:16000});
  let son;try{son=(await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0).slice()}finally{ctx.close()}
+ son=preparer(son);if(!son)return '';
  if(!ouvrier){
   ouvrier=new Worker(URL.createObjectURL(new Blob([code],{type:'text/javascript'})),{type:'module'});
   ouvrier.onmessage=e=>{
@@ -453,7 +466,7 @@ async function transcrireDirect(){
  if(!audio){demande=true;$('fichier').click();return}
  occupe=true;dire('Transcription en cours. Gardez la page ouverte…');
  try{
-  const t=await transcrire(audio);
+  const t=await transcrire(audio,$('qualite').value);
   if(t){$('texte').value=t;garder();dire('Transcription terminée. Relisez le texte.')}
   else dire('Aucune parole détectée dans cet audio.');
  }catch(e){dire('Transcription impossible. Vérifiez la connexion et utilisez Chrome.')}
@@ -477,6 +490,12 @@ $('versnotes').onclick=()=>{
  if(!t){dire('Rien à ajouter.');return}
  if($('notes').value.includes(t.slice(0,60))){dire('Ce texte est déjà dans les notes.');return}
  ranger(t);dire('Ajouté aux notes.');
+};
+$('corriger').onclick=async()=>{
+ if(!$('texte').value){dire('Rien à corriger.');return}
+ const t=`Corrige cette transcription automatique en français (orthographe, ponctuation, termes techniques mal reconnus). Ne résume pas et n’ajoute rien. Marque [incertain] les passages douteux. Sujet : ${$('titre').value||'non précisé'}.\n\n${$('texte').value}`;
+ try{await navigator.clipboard.writeText(t);dire('Copié. Collez dans Claude.')}
+ catch(e){$('texte').select();dire('Copie impossible : copiez le texte sélectionné.')}
 };
 // Export
 $('logo').onchange=e=>{
