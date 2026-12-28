@@ -44,7 +44,7 @@ button,a.b{border-radius:999px;padding:13px 20px}
 .etape,#cr,#rec,#trans{display:block;width:100%;margin:14px 0 0}
 #rec{background:var(--corail);border-color:var(--corail);padding:18px;font-size:1.1rem}
 #rec::before{content:"● "}
-#dicter,#neuf,#trans,#precis,#reprendre,#exporter,#analyser,#ia,#onglet{background:transparent;color:var(--accent)}
+#dicter,#neuf,#trans,#precis,#reprendre,#exporter,#analyser,#ia,#onglet,#copiert,#txt,#versnotes{background:transparent;color:var(--accent)}
 #duree{color:var(--accent);letter-spacing:-.04em}
 audio{margin-top:8px}
 </style>
@@ -76,6 +76,9 @@ audio{margin-top:8px}
 <audio id="lecteur" controls hidden style="width:100%"></audio>
 <a class="b" id="dl" hidden>Télécharger l’audio</a>
 <label for="fichier">Ou choisir un audio du téléphone</label><input type="file" id="fichier" accept="audio/*">
+<button id="brut">Transcrire l’audio</button>
+<label for="texte">Transcription</label><textarea id="texte" rows="8"></textarea>
+<button id="copiert">Copier le texte</button><button id="txt">Télécharger en .txt</button><button id="versnotes">Ajouter aux notes</button>
 <button id="precis">Corriger avec la transcription précise</button><button id="trans">Préparer le compte rendu</button>
 </section>
 <details hidden><summary>Chronomètre de l’ordre du jour</summary>
@@ -116,7 +119,7 @@ audio{margin-top:8px}
 <div id="impression"></div>
 <script>
 const $=id=>document.getElementById(id);
-const champs=['type','essentiels','questions','titre','date','presents','ordre','notes','decisions','actions'];
+const champs=['texte','type','essentiels','questions','titre','date','presents','ordre','notes','decisions','actions'];
 let sauve={};try{sauve=JSON.parse(localStorage.getItem('seance'))||{}}catch(e){}
 function garder(){try{localStorage.setItem('seance',JSON.stringify(Object.fromEntries(champs.map(c=>[c,$(c).value]))))}catch(e){}}
 champs.forEach(c=>{$(c).value=sauve[c]||'';$(c).addEventListener('input',garder)});
@@ -443,6 +446,38 @@ $('ia').onclick=async()=>{
 };
 $('neuf').addEventListener('click',()=>{if(!$('neuf').dataset.sur&&!magneto&&!dictee&&!occupe){vus=new Set();ecrire('seance-vus',[]);$('type').value='reunion';garder();adapter()}});
 adapter();
+// Transcription directe
+let demande=false;
+async function transcrireDirect(){
+ if(occupe||magneto||dictee){dire('Attendez la fin de l’enregistrement ou de la transcription.');return}
+ if(!audio){demande=true;$('fichier').click();return}
+ occupe=true;dire('Transcription en cours. Gardez la page ouverte…');
+ try{
+  const t=await transcrire(audio);
+  if(t){$('texte').value=t;garder();dire('Transcription terminée. Relisez le texte.')}
+  else dire('Aucune parole détectée dans cet audio.');
+ }catch(e){dire('Transcription impossible. Vérifiez la connexion et utilisez Chrome.')}
+ occupe=false;
+}
+$('brut').onclick=transcrireDirect;
+$('fichier').addEventListener('change',()=>{if(demande){demande=false;transcrireDirect()}});
+$('fichier').addEventListener('cancel',()=>demande=false);
+$('copiert').onclick=async()=>{
+ if(!$('texte').value){dire('Rien à copier.');return}
+ try{await navigator.clipboard.writeText($('texte').value);dire('Transcription copiée.')}
+ catch(e){$('texte').select();dire('Texte sélectionné : copiez-le.')}
+};
+$('txt').onclick=()=>{
+ if(!$('texte').value){dire('Rien à télécharger.');return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('texte').value],{type:'text/plain'}));
+ a.download='transcription.txt';a.click();
+};
+$('versnotes').onclick=()=>{
+ const t=$('texte').value.trim();
+ if(!t){dire('Rien à ajouter.');return}
+ if($('notes').value.includes(t.slice(0,60))){dire('Ce texte est déjà dans les notes.');return}
+ ranger(t);dire('Ajouté aux notes.');
+};
 // Export
 $('logo').onchange=e=>{
  const f=e.target.files[0];if(!f)return;
